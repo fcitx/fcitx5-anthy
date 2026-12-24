@@ -152,6 +152,7 @@ private:
     std::shared_ptr<fcitx::CandidateList> setLookupTable();
     void unsetLookupTable();
     bool isSelectingCandidates();
+    bool canSelectCandidateByDirectKey();
     bool convertKana(CandidateType type);
 
     bool action_commit(bool learn, bool do_real_commit = true);

@@ -143,13 +143,15 @@ bool AnthyState::processKeyEventLookupKeybind(const fcitx::KeyEvent &key) {
         }
     }
 
-    int choose = key.rawKey().keyListIndex(util::selection_keys());
-    if (choose >= 0) {
-        auto candList = ic_->inputPanel().candidateList();
-        if (candList && candList->size() > choose) {
-            candList->candidate(choose).select(ic_);
-            lastKey_ = fcitx::Key();
-            return true;
+    if (canSelectCandidateByDirectKey()) {
+        int choose = key.rawKey().keyListIndex(util::selection_keys());
+        if (choose >= 0) {
+            auto candList = ic_->inputPanel().candidateList();
+            if (candList && candList->size() > choose) {
+                candList->candidate(choose).select(ic_);
+                lastKey_ = fcitx::Key();
+                return true;
+            }
         }
     }
 
@@ -216,8 +218,7 @@ bool AnthyState::processKeyEvent(const fcitx::KeyEvent &key) {
         return true;
     }
 
-    if (key.rawKey().isDigit() && ic_->inputPanel().candidateList() &&
-        ic_->inputPanel().candidateList()->size()) {
+    if (key.rawKey().isDigit() && canSelectCandidateByDirectKey()) {
         return false;
     }
 
@@ -455,6 +456,14 @@ void AnthyState::syncTypingMethod() {
 bool AnthyState::isSelectingCandidates() {
     return ic_->inputPanel().candidateList() &&
            ic_->inputPanel().candidateList()->size();
+}
+
+bool AnthyState::canSelectCandidateByDirectKey() {
+    if (!isSelectingCandidates()) {
+        return false;
+    }
+    return !(preedit_.isPredicting() && !preedit_.isConverting() &&
+             !*config().general->useDirectKeyOnPredict);
 }
 
 void AnthyState::deactivate() {}
@@ -1086,8 +1095,7 @@ bool AnthyState::actionSelectCandidate(unsigned int i) {
         return false;
     }
 
-    if (preedit_.isPredicting() && !preedit_.isConverting() &&
-        *config().general->useDirectKeyOnPredict) {
+    if (preedit_.isPredicting() && !preedit_.isConverting()) {
         ic_->inputPanel().setCandidateList(preedit_.candidates());
         selectCandidate(i);
         return true;

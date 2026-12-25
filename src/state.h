@@ -151,6 +151,7 @@ private:
     void setPreedition();
     void setAuxString();
     std::shared_ptr<fcitx::CandidateList> setLookupTable();
+    void updatePrediction();
     bool isSelectingCandidates();
     bool canSelectCandidateByDirectKey();
     bool convertKana(CandidateType type);

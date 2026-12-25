@@ -233,6 +233,7 @@ void NicolaConvertor::processTimeout() {
         state_.processKeyEvent(keyEvent);
     }
     processingTimeout_ = false;
+    state_.updateUI();
 }
 
 void NicolaConvertor::setAlarm(int time_msec) {

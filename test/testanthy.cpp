@@ -101,7 +101,7 @@ bool hasCandidate(InputContext *ic, std::string_view expected) {
 
 bool hasAnyCandidate(InputContext *ic) {
     auto candList = ic->inputPanel().candidateList();
-    return candList && candList->size() > 0;
+    return candList && !candList->empty();
 }
 
 void sendKey(AddonInstance *testfrontend, const ICUUID &uuid, const Key &key) {

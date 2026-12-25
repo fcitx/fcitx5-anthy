@@ -49,7 +49,7 @@
 AnthyState::AnthyState(fcitx::InputContext *ic, AnthyEngine *engine,
                        fcitx::Instance *instance)
     : ic_(ic), engine_(engine), instance_(instance), preedit_(*this),
-      preeditVisible_(false), lookupTableVisible_(false), nConvKeyPressed_(0),
+      preeditVisible_(false), nConvKeyPressed_(0),
       prevInputMode_(InputMode::HIRAGANA), cursorPos_(0), uiUpdate_(false) {
     configure();
 }
@@ -304,7 +304,7 @@ void AnthyState::updateUI() {
 
 void AnthyState::setAuxString() {
     if (!ic_->inputPanel().candidateList() ||
-        !ic_->inputPanel().candidateList()->size()) {
+        ic_->inputPanel().candidateList()->empty()) {
         return;
     }
 
@@ -330,7 +330,8 @@ std::shared_ptr<fcitx::CandidateList> AnthyState::setLookupTable() {
     // prepare candidates
     auto candList = preedit_.candidates();
 
-    if (candList->size() == 0) {
+    if (!candList || candList->empty()) {
+        unsetLookupTable();
         return nullptr;
     }
 
@@ -342,13 +343,7 @@ std::shared_ptr<fcitx::CandidateList> AnthyState::setLookupTable() {
         *config().general->nTriggersToShowCandWin > 0 &&
         (int)nConvKeyPressed_ >= *config().general->nTriggersToShowCandWin;
 
-    bool setCandidateList = true;
-    if (!lookupTableVisible_ && (preedit_.isPredicting() || beyond_threshold)) {
-        lookupTableVisible_ = true;
-        nConvKeyPressed_ = 0;
-    } else if (!lookupTableVisible_) {
-        setCandidateList = false;
-    }
+    bool setCandidateList = preedit_.isPredicting() || beyond_threshold;
 
     if (cursorPos_ >= 0 && cursorPos_ < candList->size()) {
         candList->setGlobalCursorIndex(cursorPos_);
@@ -370,7 +365,6 @@ std::shared_ptr<fcitx::CandidateList> AnthyState::setLookupTable() {
 
 void AnthyState::unsetLookupTable() {
     ic_->inputPanel().setCandidateList(nullptr);
-    lookupTableVisible_ = false;
     nConvKeyPressed_ = 0;
     cursorPos_ = 0;
 
@@ -455,7 +449,7 @@ void AnthyState::syncTypingMethod() {
 
 bool AnthyState::isSelectingCandidates() {
     return ic_->inputPanel().candidateList() &&
-           ic_->inputPanel().candidateList()->size();
+           !ic_->inputPanel().candidateList()->empty();
 }
 
 bool AnthyState::canSelectCandidateByDirectKey() {
@@ -523,10 +517,6 @@ bool AnthyState::action_revert() {
     if (!preedit_.isConverting()) {
         reset();
         return true;
-    }
-
-    if (isSelectingCandidates()) {
-        ic_->inputPanel().setCandidateList(nullptr);
     }
 
     unsetLookupTable();
@@ -1058,9 +1048,6 @@ bool AnthyState::action_candidates_page_up() {
     if (!isSelectingCandidates()) {
         return false;
     }
-    if (!lookupTableVisible_) {
-        return false;
-    }
 
     if (auto *pageable = ic_->inputPanel().candidateList()->toPageable();
         pageable && pageable->hasPrev()) {
@@ -1077,9 +1064,6 @@ bool AnthyState::action_candidates_page_down() {
     if (!isSelectingCandidates()) {
         return false;
     }
-    if (!lookupTableVisible_) {
-        return false;
-    }
 
     if (auto *pageable = ic_->inputPanel().candidateList()->toPageable();
         pageable && pageable->hasNext()) {
@@ -1090,11 +1074,6 @@ bool AnthyState::action_candidates_page_down() {
 }
 
 bool AnthyState::actionSelectCandidate(unsigned int i) {
-    // FIXME! m_lookup_table_visible should be set as true also on predicting
-    if (!lookupTableVisible_ && !preedit_.isPredicting()) {
-        return false;
-    }
-
     if (preedit_.isPredicting() && !preedit_.isConverting()) {
         ic_->inputPanel().setCandidateList(preedit_.candidates());
         selectCandidate(i);

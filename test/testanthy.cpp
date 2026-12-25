@@ -104,16 +104,19 @@ bool hasAnyCandidate(InputContext *ic) {
     return candList && !candList->empty();
 }
 
-void sendKey(AddonInstance *testfrontend, const ICUUID &uuid, const Key &key) {
+void sendKey(AddonInstance *testfrontend, const ICUUID &uuid, const Key &key,
+             bool release = true) {
     testfrontend->call<ITestFrontend::keyEvent>(uuid, key, false);
-    testfrontend->call<ITestFrontend::keyEvent>(uuid, key, true);
+    if (release) {
+        testfrontend->call<ITestFrontend::keyEvent>(uuid, key, true);
+    }
 }
 
 void sendText(AddonInstance *testfrontend, const ICUUID &uuid,
-              std::string_view text) {
+              std::string_view text, bool release = true) {
     for (char c : text) {
         std::string s(1, c);
-        sendKey(testfrontend, uuid, Key(s.c_str()));
+        sendKey(testfrontend, uuid, Key(s.c_str()), release);
     }
 }
 
@@ -169,32 +172,34 @@ void testPredictRomajiHiragana(Instance *instance) {
         config.setValueByPath("General/PredictOnInput", "True");
         anthy->setConfig(config);
 
-        sendText(testfrontend, uuid, "niho");
+        // Press-only (no key release events).
+        sendText(testfrontend, uuid, "niho", /*release=*/false);
         FCITX_ASSERT(ic->inputPanel().preedit().toString() == "にほ");
         FCITX_ASSERT(hasCandidate(ic, "日本語"));
         FCITX_ASSERT(!hasCandidate(ic, "肉"));
 
-        // Backspace updates prediction ("に" matches both "日本語" and "肉").
-        sendKey(testfrontend, uuid, Key(FcitxKey_BackSpace));
+        // Backspace updates prediction without release event ("に" matches both
+        // "日本語" and "肉").
+        sendKey(testfrontend, uuid, Key(FcitxKey_BackSpace), /*release=*/false);
         FCITX_ASSERT(ic->inputPanel().preedit().toString() == "に");
         FCITX_ASSERT(hasCandidate(ic, "日本語"));
         FCITX_ASSERT(hasCandidate(ic, "肉"));
 
         // Convert then revert restores prediction.
-        sendKey(testfrontend, uuid, Key(FcitxKey_space));
-        sendKey(testfrontend, uuid, Key(FcitxKey_Escape));
+        sendKey(testfrontend, uuid, Key(FcitxKey_space), /*release=*/false);
+        sendKey(testfrontend, uuid, Key(FcitxKey_Escape), /*release=*/false);
         FCITX_ASSERT(ic->inputPanel().preedit().toString() == "に");
         FCITX_ASSERT(hasCandidate(ic, "日本語"));
 
         // Moving caret preserves predictions.
-        sendKey(testfrontend, uuid, Key(FcitxKey_Left));
+        sendKey(testfrontend, uuid, Key(FcitxKey_Left), /*release=*/false);
         FCITX_ASSERT(hasCandidate(ic, "日本語"));
-        sendKey(testfrontend, uuid, Key(FcitxKey_Right));
+        sendKey(testfrontend, uuid, Key(FcitxKey_Right), /*release=*/false);
 
         // Typing a sequence with no matching predictions clears candidates.
-        sendText(testfrontend, uuid, "z");
+        sendText(testfrontend, uuid, "z", /*release=*/false);
         FCITX_ASSERT(ic->inputPanel().preedit().toString() == "にz");
-        FCITX_ASSERT(!hasAnyCandidate(ic));
+        FCITX_ASSERT(!ic->inputPanel().candidateList());
     });
 }
 
@@ -217,22 +222,22 @@ void testPredictDirectKey(Instance *instance) {
         anthy->setConfig(config);
 
         // UseDirectKeyOnPredict = True selects prediction with '1'.
-        sendText(testfrontend, uuid, "niho");
+        sendText(testfrontend, uuid, "niho", /*release=*/false);
         FCITX_ASSERT(hasCandidate(ic, "日本語"));
-        sendKey(testfrontend, uuid, Key(FcitxKey_1));
+        sendKey(testfrontend, uuid, Key(FcitxKey_1), /*release=*/false);
         FCITX_ASSERT(ic->inputPanel().preedit().toString() == "日本語");
         testfrontend->call<ITestFrontend::pushCommitExpectation>("日本語");
-        sendKey(testfrontend, uuid, Key(FcitxKey_Return));
+        sendKey(testfrontend, uuid, Key(FcitxKey_Return), /*release=*/false);
 
         // UseDirectKeyOnPredict = False lets digit '1' enter preedit, while
         // clicking a prediction candidate still selects it.
         config.setValueByPath("General/UseDirectKeyOnPredict", "False");
         anthy->setConfig(config);
-        sendText(testfrontend, uuid, "niho");
+        sendText(testfrontend, uuid, "niho", /*release=*/false);
         FCITX_ASSERT(hasCandidate(ic, "日本語"));
-        sendKey(testfrontend, uuid, Key(FcitxKey_1));
+        sendKey(testfrontend, uuid, Key(FcitxKey_1), /*release=*/false);
         FCITX_ASSERT(ic->inputPanel().preedit().toString() == "にほ1");
-        sendKey(testfrontend, uuid, Key(FcitxKey_BackSpace));
+        sendKey(testfrontend, uuid, Key(FcitxKey_BackSpace), /*release=*/false);
         FCITX_ASSERT(hasCandidate(ic, "日本語"));
         ic->inputPanel().candidateList()->candidate(0).select(ic);
         FCITX_ASSERT(ic->inputPanel().preedit().toString() == "日本語");
@@ -256,14 +261,14 @@ void testPredictKatakanaModes(Instance *instance) {
 
         config.setValueByPath("General/InputMode", "Katakana");
         anthy->setConfig(config);
-        sendText(testfrontend, uuid, "niho");
+        sendText(testfrontend, uuid, "niho", /*release=*/false);
         FCITX_ASSERT(ic->inputPanel().preedit().toString() == "ニホ");
         FCITX_ASSERT(hasCandidate(ic, "日本語"));
-        sendKey(testfrontend, uuid, Key(FcitxKey_Escape));
+        sendKey(testfrontend, uuid, Key(FcitxKey_Escape), /*release=*/false);
 
         config.setValueByPath("General/InputMode", "Half Katakana");
         anthy->setConfig(config);
-        sendText(testfrontend, uuid, "niho");
+        sendText(testfrontend, uuid, "niho", /*release=*/false);
         FCITX_ASSERT(ic->inputPanel().preedit().toString() == "ﾆﾎ");
         FCITX_ASSERT(hasCandidate(ic, "日本語"));
     });
@@ -287,16 +292,50 @@ void testPredictImmediateConversion(Instance *instance) {
         config.setValueByPath("General/PredictOnInput", "True");
         anthy->setConfig(config);
 
-        sendText(testfrontend, uuid, "ni");
-        FCITX_ASSERT(!hasAnyCandidate(ic));
-        sendText(testfrontend, uuid, "a");
-        FCITX_ASSERT(!hasAnyCandidate(ic));
-        sendKey(testfrontend, uuid, Key(FcitxKey_BackSpace));
-        FCITX_ASSERT(!hasAnyCandidate(ic));
-        sendKey(testfrontend, uuid, Key(FcitxKey_F7));
-        FCITX_ASSERT(!hasAnyCandidate(ic));
-        sendKey(testfrontend, uuid, Key(FcitxKey_Escape));
+        sendText(testfrontend, uuid, "ni", /*release=*/false);
+        FCITX_ASSERT(!ic->inputPanel().candidateList());
+        sendText(testfrontend, uuid, "a", /*release=*/false);
+        FCITX_ASSERT(!ic->inputPanel().candidateList());
+        sendKey(testfrontend, uuid, Key(FcitxKey_BackSpace), /*release=*/false);
+        FCITX_ASSERT(!ic->inputPanel().candidateList());
+        sendKey(testfrontend, uuid, Key(FcitxKey_F7), /*release=*/false);
+        FCITX_ASSERT(!ic->inputPanel().candidateList());
+        sendKey(testfrontend, uuid, Key(FcitxKey_Escape), /*release=*/false);
         FCITX_ASSERT(hasCandidate(ic, "日本語"));
+
+        // Re-entering realtime conversion after Escape clears stale
+        // predictions (both typing and BackSpace).
+        sendText(testfrontend, uuid, "ho", /*release=*/false);
+        FCITX_ASSERT(!ic->inputPanel().candidateList());
+        sendKey(testfrontend, uuid, Key(FcitxKey_Escape), /*release=*/false);
+        FCITX_ASSERT(hasCandidate(ic, "日本語"));
+        sendKey(testfrontend, uuid, Key(FcitxKey_BackSpace), /*release=*/false);
+        FCITX_ASSERT(!ic->inputPanel().candidateList());
+    });
+}
+
+void testPredictPeriodConvert(Instance *instance) {
+    instance->eventDispatcher().schedule([instance]() {
+        auto *anthy = instance->addonManager().addon("anthy", true);
+        FCITX_ASSERT(anthy);
+        auto *testfrontend = instance->addonManager().addon("testfrontend");
+        auto uuid =
+            testfrontend->call<ITestFrontend::createInputContext>("testapp");
+        auto *ic = instance->inputContextManager().findByUUID(uuid);
+        FCITX_ASSERT(ic);
+
+        RawConfig config;
+        config.setValueByPath("General/TypingMethod", "Romaji");
+        config.setValueByPath("General/InputMode", "Hiragana");
+        config.setValueByPath("General/ConversionMode", "Multi segment");
+        config.setValueByPath("General/PeriodBehavior", "Convert");
+        config.setValueByPath("General/PredictOnInput", "True");
+        anthy->setConfig(config);
+
+        sendText(testfrontend, uuid, "ni", /*release=*/false);
+        FCITX_ASSERT(hasCandidate(ic, "日本語"));
+        sendKey(testfrontend, uuid, Key(FcitxKey_period), /*release=*/false);
+        FCITX_ASSERT(!ic->inputPanel().candidateList());
     });
 }
 
@@ -317,7 +356,7 @@ void testPredictKana(Instance *instance) {
         config.setValueByPath("General/PredictOnInput", "True");
         anthy->setConfig(config);
 
-        sendKey(testfrontend, uuid, Key("i"));
+        sendKey(testfrontend, uuid, Key("i"), /*release=*/false);
         FCITX_ASSERT(ic->inputPanel().preedit().toString() == "に");
         FCITX_ASSERT(hasCandidate(ic, "日本語"));
     });
@@ -343,11 +382,13 @@ void testPredictNicola(Instance *instance) {
         testfrontend->call<ITestFrontend::keyEvent>(uuid, Key("Muhenkan"),
                                                     false);
         testfrontend->call<ITestFrontend::keyEvent>(uuid, Key("s"), false);
+        // "あ" is emitted immediately on 's' press with Muhenkan held;
+        // prediction must already be available without waiting for key release.
+        FCITX_ASSERT(ic->inputPanel().preedit().toString() == "あ");
+        FCITX_ASSERT(hasCandidate(ic, "明日"));
         testfrontend->call<ITestFrontend::keyEvent>(uuid, Key("s"), true);
         testfrontend->call<ITestFrontend::keyEvent>(uuid, Key("Muhenkan"),
                                                     true);
-        FCITX_ASSERT(ic->inputPanel().preedit().toString() == "あ");
-        FCITX_ASSERT(hasCandidate(ic, "明日"));
     });
 }
 
@@ -471,6 +512,7 @@ int main() {
     testPredictDirectKey(&instance);
     testPredictKatakanaModes(&instance);
     testPredictImmediateConversion(&instance);
+    testPredictPeriodConvert(&instance);
     testPredictKana(&instance);
     testPredictNicola(&instance);
     testNicolaThumbKeyDuringConversion(&instance);

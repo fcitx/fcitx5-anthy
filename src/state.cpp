@@ -73,14 +73,6 @@ bool AnthyState::isNicolaThumbShiftKey(const fcitx::KeyEvent &key) const {
 }
 
 bool AnthyState::processKeyEventInput(const fcitx::KeyEvent &key) {
-    // prediction while typing
-    if (*config().general->predictOnInput && key.isRelease() &&
-        preedit_.isPreediting() && !preedit_.isConverting()) {
-        preedit_.predict();
-        ic_->inputPanel().setCandidateList(preedit_.candidates());
-        uiUpdate_ = true;
-    }
-
     if (!preedit_.canProcessKeyEvent(key)) {
         return false;
     }
@@ -297,6 +289,7 @@ void AnthyState::setPreedition() {
 void AnthyState::updateUI() {
     if (uiUpdate_) {
         uiUpdate_ = false;
+        updatePrediction();
         ic_->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
         ic_->updatePreedit();
     }
@@ -369,6 +362,21 @@ void AnthyState::unsetLookupTable() {
     cursorPos_ = 0;
 
     ic_->inputPanel().setAuxUp(fcitx::Text());
+}
+
+void AnthyState::updatePrediction() {
+    if (!*config().general->predictOnInput || !preedit_.isPreediting() ||
+        preedit_.isConverting()) {
+        return;
+    }
+
+    preedit_.predict();
+    auto candList = preedit_.candidates();
+    if (candList && !candList->empty()) {
+        ic_->inputPanel().setCandidateList(std::move(candList));
+    } else {
+        ic_->inputPanel().setCandidateList(nullptr);
+    }
 }
 
 void AnthyState::syncPeriodCommaStyle() {

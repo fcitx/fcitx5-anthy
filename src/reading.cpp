@@ -275,6 +275,23 @@ std::string Reading::getRawByChar(unsigned int start, int len) {
     return str;
 }
 
+std::string Reading::getPreviewString() const {
+    std::string flushed;
+    if (key2kana_->isPending() && segmentPos_ > 0 &&
+        segmentPos_ <= segments_.size()) {
+        flushed = key2kana_->peekPending();
+    }
+    std::string kana;
+    for (size_t i = 0; i < segments_.size(); i++) {
+        if (!flushed.empty() && i == segmentPos_ - 1) {
+            kana += flushed;
+        } else {
+            kana += segments_[i].kana;
+        }
+    }
+    return kana;
+}
+
 void Reading::splitSegment(unsigned int seg_id) {
     if (seg_id >= segments_.size()) {
         return;

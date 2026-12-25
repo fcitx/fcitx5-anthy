@@ -21,6 +21,7 @@
 #include <fcitx/text.h>
 #include <memory>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -54,7 +55,7 @@ void ConversionSegment::setReadingLength(unsigned int len) {
 //
 Conversion::Conversion(AnthyState &anthy, Reading &reading)
     : state_(anthy), reading_(reading), anthyContext_(anthy_create_context()),
-      startId_(0), curSegment_(-1), predicting_(false) {
+      startId_(0), curSegment_(-1), predicting_(false), previewing_(false) {
     anthy_context_set_encoding(anthyContext_.get(), ANTHY_UTF8_ENCODING);
 }
 
@@ -112,6 +113,36 @@ void Conversion::convert(const std::string &source, bool single_segment) {
     convert(source, FCITX_ANTHY_CANDIDATE_DEFAULT, single_segment);
 }
 
+void Conversion::previewConvert(bool single_segment) {
+    clear();
+
+    std::string source = reading_.getPreviewString();
+    if (source.empty()) {
+        return;
+    }
+
+    anthy_set_string(anthyContext_.get(), source.c_str());
+
+    if (single_segment) {
+        joingAllSegments();
+    }
+
+    struct anthy_conv_stat conv_stat;
+    anthy_get_stat(anthyContext_.get(), &conv_stat);
+    if (conv_stat.nr_segment <= 0) {
+        anthy_reset_context(anthyContext_.get());
+        return;
+    }
+
+#ifdef HAS_ANTHY_PREDICTION
+    if (*state_.config().general->predictOnInput) {
+        anthy_set_prediction_string(anthyContext_.get(), source.c_str());
+    }
+#endif /* HAS_ANTHY_PREDICTION */
+
+    previewing_ = true;
+}
+
 void Conversion::predict() {
     clear();
 
@@ -136,7 +167,7 @@ void Conversion::clear(int segment_id) {
         segment_id >= (int)segments_.size() - 1) {
         // complete clear
 
-        if (isConverting() || isPredicting()) {
+        if (isConverting() || isPredicting() || isPreviewing()) {
             state_.unsetLookupTable();
         }
 
@@ -147,6 +178,7 @@ void Conversion::clear(int segment_id) {
         startId_ = 0;
         curSegment_ = -1;
         predicting_ = false;
+        previewing_ = false;
 
     } else {
         // partial clear
@@ -198,6 +230,8 @@ void Conversion::commit(int segment_id, bool learn) {
 bool Conversion::isConverting() const { return !segments_.empty(); }
 
 bool Conversion::isPredicting() const { return predicting_; }
+
+bool Conversion::isPreviewing() const { return previewing_; }
 
 std::string Conversion::get() const {
     std::string str;
@@ -463,6 +497,39 @@ private:
     int idx_;
 };
 
+class AnthyPreviewFullSentenceCandidate : public fcitx::CandidateWord {
+public:
+    AnthyPreviewFullSentenceCandidate(AnthyState *anthy, std::string str)
+        : anthy_(anthy) {
+        setText(fcitx::Text(std::move(str)));
+    }
+
+    void select(fcitx::InputContext * /*inputContext*/) const override {
+        anthy_->actionCommitPreviewFullSentence();
+        anthy_->updateUI();
+    }
+
+private:
+    AnthyState *anthy_;
+};
+
+class AnthyPreviewPredictionCandidate : public fcitx::CandidateWord {
+public:
+    AnthyPreviewPredictionCandidate(AnthyState *anthy, std::string str, int idx)
+        : anthy_(anthy), idx_(idx) {
+        setText(fcitx::Text(std::move(str)));
+    }
+
+    void select(fcitx::InputContext * /*inputContext*/) const override {
+        anthy_->actionCommitPreviewPrediction(idx_);
+        anthy_->updateUI();
+    }
+
+private:
+    AnthyState *anthy_;
+    int idx_;
+};
+
 class AnthyCandidateList : public fcitx::CommonCandidateList {
 public:
     AnthyCandidateList(AnthyState &anthy) : anthy_(anthy) {}
@@ -498,12 +565,19 @@ private:
 //
 std::unique_ptr<fcitx::CommonCandidateList>
 Conversion::candidates(int segment_id) {
-    auto table = std::make_unique<AnthyCandidateList>(state_);
+    std::unique_ptr<fcitx::CommonCandidateList> table;
+    if (isConverting()) {
+        table = std::make_unique<AnthyCandidateList>(state_);
+        table->setCursorPositionAfterPaging(
+            fcitx::CursorPositionAfterPaging::SameAsLast);
+    } else {
+        table = std::make_unique<fcitx::CommonCandidateList>();
+        table->setCursorPositionAfterPaging(
+            fcitx::CursorPositionAfterPaging::DonotChange);
+    }
     table->setLayoutHint(*state_.config().general->candidateLayout);
     auto pageSize = *state_.config().general->pageSize;
     table->setPageSize(*state_.config().general->pageSize);
-    table->setCursorPositionAfterPaging(
-        fcitx::CursorPositionAfterPaging::SameAsLast);
     int selected = selectedCandidate();
 
     if (isPredicting()) {
@@ -562,6 +636,117 @@ Conversion::candidates(int segment_id) {
             buf[len] = '\0';
 
             table->append<AnthyCandidate>(&state_, buf.data(), i);
+        }
+    } else if (isPreviewing()) {
+        struct anthy_conv_stat conv_stat;
+        anthy_get_stat(anthyContext_.get(), &conv_stat);
+
+        if (conv_stat.nr_segment <= 0) {
+            return nullptr;
+        }
+
+        std::unordered_set<std::string> seen;
+
+        struct anthy_segment_stat seg_stat;
+        anthy_get_segment_stat(anthyContext_.get(), 0, &seg_stat);
+
+        std::vector<std::pair<int, std::string>> seg0Candidates;
+        seg0Candidates.reserve(seg_stat.nr_candidate);
+        for (int i = 0; i < seg_stat.nr_candidate; i++) {
+            int len = anthy_get_segment(anthyContext_.get(), 0, i, nullptr, 0);
+            if (len <= 0) {
+                continue;
+            }
+
+            std::vector<char> buf(len + 1);
+            anthy_get_segment(anthyContext_.get(), 0, i, buf.data(), len + 1);
+            buf[len] = '\0';
+            seg0Candidates.emplace_back(i, buf.data());
+        }
+
+        // 1. Primary conversion candidate (full sentence if multi-segment,
+        //    otherwise segment 0's top candidate).
+        size_t seg0Start = 0;
+        if (conv_stat.nr_segment > 1) {
+            std::string fullSentence;
+            for (int seg = 0; seg < conv_stat.nr_segment; seg++) {
+                int len =
+                    anthy_get_segment(anthyContext_.get(), seg, 0, nullptr, 0);
+                if (len <= 0) {
+                    continue;
+                }
+                std::vector<char> buf(len + 1);
+                anthy_get_segment(anthyContext_.get(), seg, 0, buf.data(),
+                                  len + 1);
+                buf[len] = '\0';
+                fullSentence += buf.data();
+            }
+            if (!fullSentence.empty()) {
+                seen.insert(fullSentence);
+                table->append<AnthyPreviewFullSentenceCandidate>(
+                    &state_, std::move(fullSentence));
+            }
+        } else if (!seg0Candidates.empty()) {
+            seen.insert(seg0Candidates[0].second);
+            table->append<AnthyCandidate>(&state_,
+                                          std::move(seg0Candidates[0].second),
+                                          seg0Candidates[0].first);
+            seg0Start = 1;
+        }
+
+        // 2. Leading predictions (up to kMaxLeadingPredictions, deduplicated)
+        //    when PredictOnInput is enabled.
+        std::vector<std::pair<int, std::string>> predictions;
+#ifdef HAS_ANTHY_PREDICTION
+        if (*state_.config().general->predictOnInput) {
+            struct anthy_prediction_stat ps;
+            anthy_get_prediction_stat(anthyContext_.get(), &ps);
+            predictions.reserve(ps.nr_prediction);
+            for (int i = 0; i < ps.nr_prediction; i++) {
+                int len =
+                    anthy_get_prediction(anthyContext_.get(), i, nullptr, 0);
+                if (len <= 0) {
+                    continue;
+                }
+                std::vector<char> buf(len + 1);
+                anthy_get_prediction(anthyContext_.get(), i, buf.data(),
+                                     len + 1);
+                buf[len] = '\0';
+                predictions.emplace_back(i, buf.data());
+            }
+        }
+#endif /* HAS_ANTHY_PREDICTION */
+
+        constexpr size_t kMaxLeadingPredictions = 3;
+        size_t leadingAdded = 0;
+        size_t nextPredIdx = 0;
+        for (; nextPredIdx < predictions.size() &&
+               leadingAdded < kMaxLeadingPredictions;
+             nextPredIdx++) {
+            if (seen.insert(predictions[nextPredIdx].second).second) {
+                table->append<AnthyPreviewPredictionCandidate>(
+                    &state_, std::move(predictions[nextPredIdx].second),
+                    predictions[nextPredIdx].first);
+                leadingAdded++;
+            }
+        }
+
+        // 3. Remaining segment 0 conversion candidates.
+        for (size_t i = seg0Start; i < seg0Candidates.size(); i++) {
+            if (seen.insert(seg0Candidates[i].second).second) {
+                table->append<AnthyCandidate>(
+                    &state_, std::move(seg0Candidates[i].second),
+                    seg0Candidates[i].first);
+            }
+        }
+
+        // 4. Remaining predictions beyond the leading slots.
+        for (size_t i = nextPredIdx; i < predictions.size(); i++) {
+            if (seen.insert(predictions[i].second).second) {
+                table->append<AnthyPreviewPredictionCandidate>(
+                    &state_, std::move(predictions[i].second),
+                    predictions[i].first);
+            }
         }
     }
     if (selected >= 0 && selected < table->totalSize()) {
@@ -754,14 +939,14 @@ std::string Conversion::readingSubstr(int segment_id, int candidate_id,
 
 std::string Conversion::predictionString(int candidate_id) {
 #ifdef HAS_ANTHY_PREDICTION
-    if (!isPredicting()) {
+    if (!isPredicting() && !isPreviewing()) {
         return {};
     }
 
     struct anthy_prediction_stat ps;
     anthy_get_prediction_stat(anthyContext_.get(), &ps);
 
-    if (ps.nr_prediction <= 0) {
+    if (candidate_id < 0 || candidate_id >= ps.nr_prediction) {
         return {};
     }
 
@@ -783,6 +968,22 @@ std::string Conversion::predictionString(int candidate_id) {
 #else  /* HAS_ANTHY_PREDICTION */
     return std::string();
 #endif /* HAS_ANTHY_PREDICTION */
+}
+
+void Conversion::commitPrediction(int candidate_id) {
+#ifdef HAS_ANTHY_COMMIT_PREDICTION
+    if (!isPredicting() && !isPreviewing()) {
+        return;
+    }
+
+    struct anthy_prediction_stat ps;
+    anthy_get_prediction_stat(anthyContext_.get(), &ps);
+    if (candidate_id >= 0 && candidate_id < ps.nr_prediction) {
+        anthy_commit_prediction(anthyContext_.get(), candidate_id);
+    }
+#else
+    (void)candidate_id;
+#endif /* HAS_ANTHY_COMMIT_PREDICTION */
 }
 
 void Conversion::joingAllSegments() {

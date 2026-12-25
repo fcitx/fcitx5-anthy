@@ -113,6 +113,8 @@ bool Preedit::isConverting() { return conversion_.isConverting(); }
 
 bool Preedit::isPredicting() { return conversion_.isPredicting(); }
 
+bool Preedit::isPreviewing() { return conversion_.isPreviewing(); }
+
 bool Preedit::isReconverting() { return !source_.empty(); }
 
 /*
@@ -201,6 +203,10 @@ void Preedit::convert(const std::string &source, bool single_segment) {
     source_ = source;
 }
 
+void Preedit::previewConvert(bool single_segment) {
+    conversion_.previewConvert(single_segment);
+}
+
 void Preedit::revert() { conversion_.clear(); }
 
 void Preedit::commit(int segment_id, bool learn) {
@@ -286,6 +292,14 @@ void Preedit::moveCaret(int step) {
 }
 
 void Preedit::predict() { conversion_.predict(); }
+
+std::string Preedit::predictionString(int candidate_id) {
+    return conversion_.predictionString(candidate_id);
+}
+
+void Preedit::commitPrediction(int candidate_id) {
+    conversion_.commitPrediction(candidate_id);
+}
 
 /*
  * clear all string

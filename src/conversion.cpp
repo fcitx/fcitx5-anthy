@@ -132,9 +132,13 @@ void Conversion::predict() {
 }
 
 void Conversion::clear(int segment_id) {
-    if (segment_id < 0 || segments_.size() <= 0 ||
+    if (segment_id < 0 || segments_.empty() ||
         segment_id >= (int)segments_.size() - 1) {
         // complete clear
+
+        if (isConverting() || isPredicting()) {
+            state_.unsetLookupTable();
+        }
 
         anthy_reset_context(anthyContext_.get());
 
@@ -191,7 +195,7 @@ void Conversion::commit(int segment_id, bool learn) {
 //
 // getting status
 //
-bool Conversion::isConverting() const { return segments_.size() > 0; }
+bool Conversion::isConverting() const { return !segments_.empty(); }
 
 bool Conversion::isPredicting() const { return predicting_; }
 

@@ -136,6 +136,7 @@ public:
 
     bool actionSelectCandidate(unsigned int i);
     void resetCursor(int cursor);
+    void unsetLookupTable();
     void autoCommit(fcitx::InputContextEvent &event);
     void selectCandidateNoDirect(unsigned int item);
 
@@ -150,7 +151,6 @@ private:
     void setPreedition();
     void setAuxString();
     std::shared_ptr<fcitx::CandidateList> setLookupTable();
-    void unsetLookupTable();
     bool isSelectingCandidates();
     bool canSelectCandidateByDirectKey();
     bool convertKana(CandidateType type);
@@ -174,7 +174,6 @@ private:
 
     /* for candidates window */
     // FcitxCandidateWordList *m_lookup_table;
-    bool lookupTableVisible_;
     unsigned int nConvKeyPressed_;
 
     /* for toggling latin and wide latin */

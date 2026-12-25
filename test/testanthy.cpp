@@ -21,6 +21,7 @@
 #include <fcitx/inputpanel.h>
 #include <fcitx/instance.h>
 #include <string>
+#include <unordered_set>
 
 using namespace fcitx;
 
@@ -480,13 +481,497 @@ void testTriggersToShowCandWin(Instance *instance) {
         sendKey(testfrontend, uuid, Key(FcitxKey_Escape));
         sendKey(testfrontend, uuid, Key(FcitxKey_Escape));
 
-        // NTriggersToShowCandWin = 0: never opens candidate window on Space.
+        // NTriggersToShowCandWin = 0: shows live preview candidates while
+        // typing; Space enters conversion and advances cursor; Escape reverts
+        // to preview and 2nd Escape clears.
         config.setValueByPath("General/NTriggersToShowCandWin", "0");
         anthy->setConfig(config);
-        sendText(testfrontend, uuid, "a");
-        sendKey(testfrontend, uuid, Key(FcitxKey_space));
+        sendText(testfrontend, uuid, "a", /*release=*/false);
+        FCITX_ASSERT(ic->inputPanel().preedit().toString() == "あ");
+        candList = ic->inputPanel().candidateList();
+        FCITX_ASSERT(candList && candList->size() > 1);
+        FCITX_ASSERT(candList->cursorIndex() == -1);
+        sendKey(testfrontend, uuid, Key(FcitxKey_space), /*release=*/false);
+        candList = ic->inputPanel().candidateList();
+        FCITX_ASSERT(candList && candList->size() > 1);
+        FCITX_ASSERT(candList->cursorIndex() == 0);
+        sendKey(testfrontend, uuid, Key(FcitxKey_space), /*release=*/false);
+        candList = ic->inputPanel().candidateList();
+        FCITX_ASSERT(candList && candList->cursorIndex() == 1);
+        sendKey(testfrontend, uuid, Key(FcitxKey_Escape), /*release=*/false);
+        FCITX_ASSERT(ic->inputPanel().preedit().toString() == "あ");
+        candList = ic->inputPanel().candidateList();
+        FCITX_ASSERT(candList && candList->cursorIndex() == -1);
+        sendKey(testfrontend, uuid, Key(FcitxKey_Escape), /*release=*/false);
+        FCITX_ASSERT(ic->inputPanel().preedit().toString().empty());
         FCITX_ASSERT(!hasAnyCandidate(ic));
-        sendKey(testfrontend, uuid, Key(FcitxKey_space));
+    });
+}
+
+void testPreviewLiveCandidatesAndPendingN(Instance *instance) {
+    instance->eventDispatcher().schedule([instance]() {
+        auto *anthy = instance->addonManager().addon("anthy", true);
+        FCITX_ASSERT(anthy);
+        auto *testfrontend = instance->addonManager().addon("testfrontend");
+        auto uuid =
+            testfrontend->call<ITestFrontend::createInputContext>("testapp");
+        auto *ic = instance->inputContextManager().findByUUID(uuid);
+        FCITX_ASSERT(ic);
+
+        RawConfig config;
+        config.setValueByPath("General/TypingMethod", "Romaji");
+        config.setValueByPath("General/InputMode", "Hiragana");
+        config.setValueByPath("General/ConversionMode", "Multi segment");
+        config.setValueByPath("General/NTriggersToShowCandWin", "0");
+        config.setValueByPath("General/PredictOnInput", "False");
+        anthy->setConfig(config);
+
+        // Pending 'n' stays unconverted in preedit while candidates peek "ん".
+        sendText(testfrontend, uuid, "nihon", /*release=*/false);
+        FCITX_ASSERT(ic->inputPanel().preedit().toString() == "にほn");
+        FCITX_ASSERT(hasCandidate(ic, "日本"));
+        FCITX_ASSERT(ic->inputPanel().candidateList()->cursorIndex() == -1);
+
+        // Typing 'a' combines with pending 'n' into "な".
+        sendText(testfrontend, uuid, "a", /*release=*/false);
+        FCITX_ASSERT(ic->inputPanel().preedit().toString() == "にほな");
+        FCITX_ASSERT(hasAnyCandidate(ic));
+
+        // BackSpace deletes "な" and refreshes preview candidates.
+        sendKey(testfrontend, uuid, Key(FcitxKey_BackSpace), /*release=*/false);
+        FCITX_ASSERT(ic->inputPanel().preedit().toString() == "にほ");
+        FCITX_ASSERT(hasAnyCandidate(ic));
+
+        // Return commits unconverted reading and clears candidates.
+        testfrontend->call<ITestFrontend::pushCommitExpectation>("にほ");
+        sendKey(testfrontend, uuid, Key(FcitxKey_Return), /*release=*/false);
+        FCITX_ASSERT(ic->inputPanel().preedit().toString().empty());
+        FCITX_ASSERT(!hasAnyCandidate(ic));
+    });
+}
+
+void testPreviewSingleSegmentCommit(Instance *instance) {
+    instance->eventDispatcher().schedule([instance]() {
+        auto *anthy = instance->addonManager().addon("anthy", true);
+        FCITX_ASSERT(anthy);
+        auto *testfrontend = instance->addonManager().addon("testfrontend");
+        auto uuid =
+            testfrontend->call<ITestFrontend::createInputContext>("testapp");
+        auto *ic = instance->inputContextManager().findByUUID(uuid);
+        FCITX_ASSERT(ic);
+
+        RawConfig config;
+        config.setValueByPath("General/TypingMethod", "Romaji");
+        config.setValueByPath("General/InputMode", "Hiragana");
+        config.setValueByPath("General/ConversionMode", "Multi segment");
+        config.setValueByPath("General/NTriggersToShowCandWin", "0");
+        config.setValueByPath("General/PredictOnInput", "False");
+        anthy->setConfig(config);
+
+        // Mouse click on single-segment preview candidate commits immediately.
+        sendText(testfrontend, uuid, "nihon", /*release=*/false);
+        auto candList = ic->inputPanel().candidateList();
+        FCITX_ASSERT(candList && !candList->empty());
+        int idx = -1;
+        for (int i = 0; i < candList->size(); i++) {
+            if (candList->candidate(i).text().toString() == "日本") {
+                idx = i;
+                break;
+            }
+        }
+        FCITX_ASSERT(idx >= 0);
+        testfrontend->call<ITestFrontend::pushCommitExpectation>("日本");
+        candList->candidate(idx).select(ic);
+        FCITX_ASSERT(ic->inputPanel().preedit().toString().empty());
+        FCITX_ASSERT(!hasAnyCandidate(ic));
+
+        // Direct digit key on single-segment preview candidate also commits.
+        sendText(testfrontend, uuid, "nihon", /*release=*/false);
+        candList = ic->inputPanel().candidateList();
+        FCITX_ASSERT(candList && !candList->empty());
+        std::string first = candList->candidate(0).text().toString();
+        testfrontend->call<ITestFrontend::pushCommitExpectation>(first);
+        sendKey(testfrontend, uuid, Key(FcitxKey_1), /*release=*/false);
+        FCITX_ASSERT(ic->inputPanel().preedit().toString().empty());
+        FCITX_ASSERT(!hasAnyCandidate(ic));
+    });
+}
+
+void testPreviewMultiSegmentFullSentence(Instance *instance) {
+    instance->eventDispatcher().schedule([instance]() {
+        auto *anthy = instance->addonManager().addon("anthy", true);
+        FCITX_ASSERT(anthy);
+        auto *testfrontend = instance->addonManager().addon("testfrontend");
+        auto uuid =
+            testfrontend->call<ITestFrontend::createInputContext>("testapp");
+        auto *ic = instance->inputContextManager().findByUUID(uuid);
+        FCITX_ASSERT(ic);
+
+        RawConfig config;
+        config.setValueByPath("General/TypingMethod", "Romaji");
+        config.setValueByPath("General/InputMode", "Hiragana");
+        config.setValueByPath("General/ConversionMode", "Multi segment");
+        config.setValueByPath("General/NTriggersToShowCandWin", "0");
+        config.setValueByPath("General/PredictOnInput", "False");
+        anthy->setConfig(config);
+
+        // Multi-segment input prepends full-sentence candidate at index 0.
+        sendText(testfrontend, uuid, "kyouhaiitenki", /*release=*/false);
+        FCITX_ASSERT(ic->inputPanel().preedit().toString() ==
+                     "きょうはいいてんき");
+        auto candList = ic->inputPanel().candidateList();
+        FCITX_ASSERT(candList && candList->size() > 1);
+        std::string fullSentence = candList->candidate(0).text().toString();
+        std::string firstSeg = candList->candidate(1).text().toString();
+        FCITX_ASSERT(fullSentence.size() > firstSeg.size());
+        FCITX_ASSERT(fullSentence.starts_with(firstSeg));
+
+        // Selecting index 0 via physical digit key commits entire sentence.
+        testfrontend->call<ITestFrontend::pushCommitExpectation>(fullSentence);
+        sendKey(testfrontend, uuid, Key(FcitxKey_1), /*release=*/false);
+        FCITX_ASSERT(ic->inputPanel().preedit().toString().empty());
+        FCITX_ASSERT(!hasAnyCandidate(ic));
+
+        // Multi-segment with trailing pending 'n' commits flushed full
+        // sentence on click.
+        sendText(testfrontend, uuid, "kyouhanihon", /*release=*/false);
+        FCITX_ASSERT(ic->inputPanel().preedit().toString() == "きょうはにほn");
+        candList = ic->inputPanel().candidateList();
+        FCITX_ASSERT(candList && candList->size() > 1);
+        fullSentence = candList->candidate(0).text().toString();
+        FCITX_ASSERT(fullSentence.find("日本") != std::string::npos);
+        testfrontend->call<ITestFrontend::pushCommitExpectation>(fullSentence);
+        candList->candidate(0).select(ic);
+        FCITX_ASSERT(ic->inputPanel().preedit().toString().empty());
+        FCITX_ASSERT(!hasAnyCandidate(ic));
+    });
+}
+
+void testPreviewMultiSegmentStepSelection(Instance *instance) {
+    instance->eventDispatcher().schedule([instance]() {
+        auto *anthy = instance->addonManager().addon("anthy", true);
+        FCITX_ASSERT(anthy);
+        auto *testfrontend = instance->addonManager().addon("testfrontend");
+        auto uuid =
+            testfrontend->call<ITestFrontend::createInputContext>("testapp");
+        auto *ic = instance->inputContextManager().findByUUID(uuid);
+        FCITX_ASSERT(ic);
+
+        RawConfig config;
+        config.setValueByPath("General/TypingMethod", "Romaji");
+        config.setValueByPath("General/InputMode", "Hiragana");
+        config.setValueByPath("General/ConversionMode", "Multi segment");
+        config.setValueByPath("General/NTriggersToShowCandWin", "0");
+        config.setValueByPath("General/PredictOnInput", "False");
+        anthy->setConfig(config);
+
+        sendText(testfrontend, uuid, "kyouhaiitenki", /*release=*/false);
+        auto candList = ic->inputPanel().candidateList();
+        FCITX_ASSERT(candList && candList->size() > 2);
+        // Pick segment 0's 2nd candidate (index 2 in preview list, since index
+        // 0 is full sentence and index 1 is seg 0 cand 0).
+        std::string seg0Chosen = candList->candidate(2).text().toString();
+        sendKey(testfrontend, uuid, Key(FcitxKey_3), /*release=*/false);
+
+        // No partial commit: now converting segment 1 with candidates open.
+        FCITX_ASSERT(!ic->inputPanel().preedit().toString().empty());
+        FCITX_ASSERT(
+            ic->inputPanel().preedit().toString().starts_with(seg0Chosen));
+        candList = ic->inputPanel().candidateList();
+        FCITX_ASSERT(candList && !candList->empty());
+        FCITX_ASSERT(candList->cursorIndex() == 0);
+
+        // Going back to segment 0 preserves the non-zero candidate choice.
+        sendKey(testfrontend, uuid, Key(FcitxKey_Left), /*release=*/false);
+        candList = ic->inputPanel().candidateList();
+        FCITX_ASSERT(candList && candList->cursorIndex() == 1);
+        FCITX_ASSERT(
+            ic->inputPanel().preedit().toString().starts_with(seg0Chosen));
+
+        // Advance back to segment 1, then select remaining segments until the
+        // last segment auto-commits.
+        sendKey(testfrontend, uuid, Key(FcitxKey_Right), /*release=*/false);
+        std::string expectedCommit = ic->inputPanel().preedit().toString();
+        testfrontend->call<ITestFrontend::pushCommitExpectation>(
+            expectedCommit);
+        for (int step = 0; step < 5 && hasAnyCandidate(ic); step++) {
+            sendKey(testfrontend, uuid, Key(FcitxKey_1), /*release=*/false);
+        }
+        FCITX_ASSERT(ic->inputPanel().preedit().toString().empty());
+        FCITX_ASSERT(!hasAnyCandidate(ic));
+    });
+}
+
+void testPreviewVirtualAndKeypadDigits(Instance *instance) {
+    instance->eventDispatcher().schedule([instance]() {
+        auto *anthy = instance->addonManager().addon("anthy", true);
+        FCITX_ASSERT(anthy);
+        auto *testfrontend = instance->addonManager().addon("testfrontend");
+        auto uuid =
+            testfrontend->call<ITestFrontend::createInputContext>("testapp");
+        auto *ic = instance->inputContextManager().findByUUID(uuid);
+        FCITX_ASSERT(ic);
+
+        RawConfig config;
+        config.setValueByPath("General/TypingMethod", "Romaji");
+        config.setValueByPath("General/InputMode", "Hiragana");
+        config.setValueByPath("General/ConversionMode", "Multi segment");
+        config.setValueByPath("General/NTriggersToShowCandWin", "0");
+        config.setValueByPath("General/PredictOnInput", "False");
+        config.setValueByPath("General/RomajiHalfNumber", "True");
+        config.setValueByPath("General/TenKeyType", "Half");
+        anthy->setConfig(config);
+
+        sendText(testfrontend, uuid, "nihon", /*release=*/false);
+        FCITX_ASSERT(hasCandidate(ic, "日本"));
+
+        // Virtual keyboard digit enters preedit instead of selecting candidate.
+        sendKey(testfrontend, uuid, Key(FcitxKey_1, KeyState::Virtual),
+                /*release=*/false);
+        FCITX_ASSERT(ic->inputPanel().preedit().toString() == "にほん1");
+        FCITX_ASSERT(hasAnyCandidate(ic));
+
+        // Keypad digit also enters preedit instead of selecting candidate.
+        sendKey(testfrontend, uuid, Key(FcitxKey_KP_2), /*release=*/false);
+        FCITX_ASSERT(ic->inputPanel().preedit().toString() == "にほん12");
+        FCITX_ASSERT(hasAnyCandidate(ic));
+
+        sendKey(testfrontend, uuid, Key(FcitxKey_Escape), /*release=*/false);
+        FCITX_ASSERT(ic->inputPanel().preedit().toString().empty());
+        FCITX_ASSERT(!hasAnyCandidate(ic));
+    });
+}
+
+void testPreviewPaging(Instance *instance) {
+    instance->eventDispatcher().schedule([instance]() {
+        auto *anthy = instance->addonManager().addon("anthy", true);
+        FCITX_ASSERT(anthy);
+        auto *testfrontend = instance->addonManager().addon("testfrontend");
+        auto uuid =
+            testfrontend->call<ITestFrontend::createInputContext>("testapp");
+        auto *ic = instance->inputContextManager().findByUUID(uuid);
+        FCITX_ASSERT(ic);
+
+        RawConfig config;
+        config.setValueByPath("General/TypingMethod", "Romaji");
+        config.setValueByPath("General/InputMode", "Hiragana");
+        config.setValueByPath("General/ConversionMode", "Multi segment");
+        config.setValueByPath("General/NTriggersToShowCandWin", "0");
+        config.setValueByPath("General/PredictOnInput", "False");
+        anthy->setConfig(config);
+
+        sendText(testfrontend, uuid, "a", /*release=*/false);
+        auto candList = ic->inputPanel().candidateList();
+        FCITX_ASSERT(candList && candList->toPageable());
+        FCITX_ASSERT(candList->toPageable()->hasNext());
+        std::string page0First = candList->candidate(0).text().toString();
+
+        // PageDown advances page without converting preedit or moving cursor.
+        sendKey(testfrontend, uuid, Key(FcitxKey_Page_Down), /*release=*/false);
+        candList = ic->inputPanel().candidateList();
+        FCITX_ASSERT(candList && candList->toPageable()->currentPage() == 1);
+        FCITX_ASSERT(candList->cursorIndex() == -1);
+        FCITX_ASSERT(ic->inputPanel().preedit().toString() == "あ");
+        std::string page1First = candList->candidate(0).text().toString();
+        FCITX_ASSERT(page1First != page0First);
+
+        // PageUp returns to page 0.
+        sendKey(testfrontend, uuid, Key(FcitxKey_Page_Up), /*release=*/false);
+        candList = ic->inputPanel().candidateList();
+        FCITX_ASSERT(candList && candList->toPageable()->currentPage() == 0);
+        FCITX_ASSERT(candList->cursorIndex() == -1);
+        FCITX_ASSERT(candList->candidate(0).text().toString() == page0First);
+
+        // PageDown then direct key '1' selects page 1's first candidate.
+        sendKey(testfrontend, uuid, Key(FcitxKey_Page_Down), /*release=*/false);
+        testfrontend->call<ITestFrontend::pushCommitExpectation>(page1First);
+        sendKey(testfrontend, uuid, Key(FcitxKey_1), /*release=*/false);
+        FCITX_ASSERT(ic->inputPanel().preedit().toString().empty());
+        FCITX_ASSERT(!hasAnyCandidate(ic));
+    });
+}
+
+void testPreviewConvertToKatakanaAndNicola(Instance *instance) {
+    instance->eventDispatcher().schedule([instance]() {
+        auto *anthy = instance->addonManager().addon("anthy", true);
+        FCITX_ASSERT(anthy);
+        auto *testfrontend = instance->addonManager().addon("testfrontend");
+        auto uuid =
+            testfrontend->call<ITestFrontend::createInputContext>("testapp");
+        auto *ic = instance->inputContextManager().findByUUID(uuid);
+        FCITX_ASSERT(ic);
+
+        RawConfig config;
+        config.setValueByPath("General/TypingMethod", "Romaji");
+        config.setValueByPath("General/InputMode", "Hiragana");
+        config.setValueByPath("General/ConversionMode", "Multi segment");
+        config.setValueByPath("General/NTriggersToShowCandWin", "0");
+        config.setValueByPath("General/PredictOnInput", "False");
+        anthy->setConfig(config);
+
+        // F7 converts to Katakana without being overwritten by auto lookup.
+        sendText(testfrontend, uuid, "nihon", /*release=*/false);
+        sendKey(testfrontend, uuid, Key(FcitxKey_F7), /*release=*/false);
+        FCITX_ASSERT(ic->inputPanel().preedit().toString() == "ニホン");
+        FCITX_ASSERT(!hasAnyCandidate(ic));
+        sendKey(testfrontend, uuid, Key(FcitxKey_Escape), /*release=*/false);
+        sendKey(testfrontend, uuid, Key(FcitxKey_Escape), /*release=*/false);
+
+        // NICOLA thumb key during conversion with NTriggersToShowCandWin = 0
+        // preserves candidate list and cursor.
+        config.setValueByPath("General/TypingMethod", "Nicola");
+        anthy->setConfig(config);
+        testfrontend->call<ITestFrontend::keyEvent>(uuid, Key("Muhenkan"),
+                                                    false);
+        testfrontend->call<ITestFrontend::keyEvent>(uuid, Key("s"), false);
+        testfrontend->call<ITestFrontend::keyEvent>(uuid, Key("s"), true);
+        testfrontend->call<ITestFrontend::keyEvent>(uuid, Key("Muhenkan"),
+                                                    true);
+        FCITX_ASSERT(ic->inputPanel().preedit().toString() == "あ");
+        FCITX_ASSERT(hasAnyCandidate(ic));
+
+        sendKey(testfrontend, uuid, Key(FcitxKey_Down));
+        sendKey(testfrontend, uuid, Key(FcitxKey_Down));
+        auto candList = ic->inputPanel().candidateList();
+        FCITX_ASSERT(candList && candList->size() > 1);
+        FCITX_ASSERT(candList->cursorIndex() == 1);
+
+        testfrontend->call<ITestFrontend::keyEvent>(uuid, Key("space"), false);
+        candList = ic->inputPanel().candidateList();
+        FCITX_ASSERT(candList && candList->size() > 1);
+        FCITX_ASSERT(candList->cursorIndex() == 1);
+    });
+}
+
+void testPreviewMergedWithPrediction(Instance *instance) {
+    instance->eventDispatcher().schedule([instance]() {
+        auto *anthy = instance->addonManager().addon("anthy", true);
+        FCITX_ASSERT(anthy);
+        auto *testfrontend = instance->addonManager().addon("testfrontend");
+        auto uuid =
+            testfrontend->call<ITestFrontend::createInputContext>("testapp");
+        auto *ic = instance->inputContextManager().findByUUID(uuid);
+        FCITX_ASSERT(ic);
+
+        RawConfig config;
+        config.setValueByPath("General/TypingMethod", "Romaji");
+        config.setValueByPath("General/InputMode", "Hiragana");
+        config.setValueByPath("General/ConversionMode", "Multi segment");
+        config.setValueByPath("General/NTriggersToShowCandWin", "0");
+        config.setValueByPath("General/LearnOnManualCommit", "True");
+
+        // Record baseline conversion candidates for "niho" and "ni" without
+        // PredictOnInput.
+        config.setValueByPath("General/PredictOnInput", "False");
+        anthy->setConfig(config);
+        sendText(testfrontend, uuid, "niho", /*release=*/false);
+        auto candList = ic->inputPanel().candidateList();
+        FCITX_ASSERT(candList && !candList->empty());
+        std::string nihoTopConv = candList->candidate(0).text().toString();
+        FCITX_ASSERT(!hasCandidate(ic, "日本語"));
+        sendKey(testfrontend, uuid, Key(FcitxKey_Escape), /*release=*/false);
+
+        sendText(testfrontend, uuid, "ni", /*release=*/false);
+        candList = ic->inputPanel().candidateList();
+        FCITX_ASSERT(candList && candList->size() > 1);
+        std::string niTopConv = candList->candidate(0).text().toString();
+        std::string niSecondConv = candList->candidate(1).text().toString();
+        sendKey(testfrontend, uuid, Key(FcitxKey_Escape), /*release=*/false);
+
+        // Enable PredictOnInput together with NTriggersToShowCandWin = 0.
+        config.setValueByPath("General/PredictOnInput", "True");
+        anthy->setConfig(config);
+
+        // Mid-word "niho": slot 0 stays primary conversion, followed by
+        // predictions such as "日本語".
+        sendText(testfrontend, uuid, "niho", /*release=*/false);
+        candList = ic->inputPanel().candidateList();
+        FCITX_ASSERT(candList && candList->size() > 1);
+        FCITX_ASSERT(candList->candidate(0).text().toString() == nihoTopConv);
+        int predIdx = -1;
+        for (int i = 1; i < candList->size() && i <= 3; i++) {
+            if (candList->candidate(i).text().toString() == "日本語") {
+                predIdx = i;
+                break;
+            }
+        }
+        FCITX_ASSERT(predIdx >= 1);
+
+        // Selecting a merged prediction candidate commits it immediately.
+        testfrontend->call<ITestFrontend::pushCommitExpectation>("日本語");
+        candList->candidate(predIdx).select(ic);
+        FCITX_ASSERT(ic->inputPanel().preedit().toString().empty());
+        FCITX_ASSERT(!hasAnyCandidate(ic));
+
+        // Pending 'n' ("nihon"): "日本" at slot 0, "日本語" right after, no
+        // duplicates across all candidates.
+        sendText(testfrontend, uuid, "nihon", /*release=*/false);
+        FCITX_ASSERT(ic->inputPanel().preedit().toString() == "にほn");
+        candList = ic->inputPanel().candidateList();
+        FCITX_ASSERT(candList && candList->size() > 1);
+        FCITX_ASSERT(candList->candidate(0).text().toString() == "日本");
+        FCITX_ASSERT(candList->candidate(1).text().toString() == "日本語");
+        auto *bulk = candList->toBulk();
+        FCITX_ASSERT(bulk);
+        std::unordered_set<std::string> seen;
+        for (int i = 0; i < bulk->totalSize(); i++) {
+            FCITX_ASSERT(
+                seen.insert(bulk->candidateFromAll(i).text().toString())
+                    .second);
+        }
+        sendKey(testfrontend, uuid, Key(FcitxKey_Escape), /*release=*/false);
+
+        // Seed additional "ni*" words so "ni" has more than 3 predictions.
+        for (std::string_view word : {"ningyou", "nimotsu", "ninki"}) {
+            sendText(testfrontend, uuid, word, /*release=*/false);
+            candList = ic->inputPanel().candidateList();
+            FCITX_ASSERT(candList && !candList->empty());
+            std::string chosen = candList->candidate(0).text().toString();
+            testfrontend->call<ITestFrontend::pushCommitExpectation>(chosen);
+            candList->candidate(0).select(ic);
+        }
+
+        // With 5+ predictions for "ni", at most 3 leading predictions are
+        // placed after slot 0, so niSecondConv stays within index <= 4,
+        // remaining predictions follow without duplicates.
+        sendText(testfrontend, uuid, "ni", /*release=*/false);
+        candList = ic->inputPanel().candidateList();
+        FCITX_ASSERT(candList && candList->size() > 4);
+        FCITX_ASSERT(candList->candidate(0).text().toString() == niTopConv);
+        int secondConvIdx = -1;
+        for (int i = 1; i <= 4 && i < candList->size(); i++) {
+            if (candList->candidate(i).text().toString() == niSecondConv) {
+                secondConvIdx = i;
+                break;
+            }
+        }
+        FCITX_ASSERT(secondConvIdx >= 1 && secondConvIdx <= 4);
+
+        bulk = candList->toBulk();
+        FCITX_ASSERT(bulk);
+        seen.clear();
+        for (int i = 0; i < bulk->totalSize(); i++) {
+            FCITX_ASSERT(
+                seen.insert(bulk->candidateFromAll(i).text().toString())
+                    .second);
+        }
+        // All previously learned "ni*" predictions remain reachable.
+        FCITX_ASSERT(seen.contains("肉"));
+        FCITX_ASSERT(seen.contains("日本語"));
+        FCITX_ASSERT(seen.contains("日本"));
+        sendKey(testfrontend, uuid, Key(FcitxKey_Escape), /*release=*/false);
+
+        // Explicit Tab (action_predict) still switches to pure prediction mode.
+        sendText(testfrontend, uuid, "niho", /*release=*/false);
+        sendKey(testfrontend, uuid, Key(FcitxKey_Tab), /*release=*/false);
+        candList = ic->inputPanel().candidateList();
+        FCITX_ASSERT(candList && !candList->empty());
+        FCITX_ASSERT(candList->cursorIndex() == 0);
+        std::string topPred = candList->candidate(0).text().toString();
+        FCITX_ASSERT(ic->inputPanel().preedit().toString() == topPred);
+        testfrontend->call<ITestFrontend::pushCommitExpectation>(topPred);
+        candList->candidate(0).select(ic);
+        FCITX_ASSERT(ic->inputPanel().preedit().toString().empty());
         FCITX_ASSERT(!hasAnyCandidate(ic));
     });
 }
@@ -517,6 +1002,14 @@ int main() {
     testPredictNicola(&instance);
     testNicolaThumbKeyDuringConversion(&instance);
     testTriggersToShowCandWin(&instance);
+    testPreviewLiveCandidatesAndPendingN(&instance);
+    testPreviewSingleSegmentCommit(&instance);
+    testPreviewMultiSegmentFullSentence(&instance);
+    testPreviewMultiSegmentStepSelection(&instance);
+    testPreviewVirtualAndKeypadDigits(&instance);
+    testPreviewPaging(&instance);
+    testPreviewConvertToKatakanaAndNicola(&instance);
+    testPreviewMergedWithPrediction(&instance);
     instance.eventDispatcher().schedule([&instance]() { instance.exit(); });
     instance.exec();
 

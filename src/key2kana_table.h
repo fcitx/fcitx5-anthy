@@ -57,7 +57,7 @@ public:
 
     void clear();
 
-    bool isEmpty();
+    bool isEmpty() const;
 
 private:
     std::string sequence_;

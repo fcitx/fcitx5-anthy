@@ -135,7 +135,7 @@ bool AnthyState::processKeyEventLookupKeybind(const fcitx::KeyEvent &key) {
         }
     }
 
-    if (canSelectCandidateByDirectKey()) {
+    if (canSelectCandidateByDirectKey(key)) {
         int choose = key.rawKey().keyListIndex(util::selection_keys());
         if (choose >= 0) {
             auto candList = ic_->inputPanel().candidateList();
@@ -210,7 +210,7 @@ bool AnthyState::processKeyEvent(const fcitx::KeyEvent &key) {
         return true;
     }
 
-    if (key.rawKey().isDigit() && canSelectCandidateByDirectKey()) {
+    if (key.rawKey().isDigit() && canSelectCandidateByDirectKey(key)) {
         return false;
     }
 
@@ -263,6 +263,12 @@ void AnthyState::selectCandidateNoDirect(unsigned int item) {
 void AnthyState::selectCandidate(unsigned int item) {
     selectCandidateNoDirect(item);
 
+    if (showCandidateOnInput() && preedit_.isConverting() &&
+        preedit_.selectedSegment() + 1 >= preedit_.nrSegments()) {
+        action_commit(*config().general->learnOnManualCommit);
+        return;
+    }
+
     unsetLookupTable();
     action_select_next_segment();
 }
@@ -288,8 +294,8 @@ void AnthyState::setPreedition() {
 
 void AnthyState::updateUI() {
     if (uiUpdate_) {
+        updateAutoCandidates();
         uiUpdate_ = false;
-        updatePrediction();
         ic_->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
         ic_->updatePreedit();
     }
@@ -333,7 +339,7 @@ std::shared_ptr<fcitx::CandidateList> AnthyState::setLookupTable() {
     setPreedition();
 
     bool beyond_threshold =
-        *config().general->nTriggersToShowCandWin > 0 &&
+        showCandidateOnInput() ||
         (int)nConvKeyPressed_ >= *config().general->nTriggersToShowCandWin;
 
     bool setCandidateList = preedit_.isPredicting() || beyond_threshold;
@@ -362,6 +368,37 @@ void AnthyState::unsetLookupTable() {
     cursorPos_ = 0;
 
     ic_->inputPanel().setAuxUp(fcitx::Text());
+}
+
+bool AnthyState::showCandidateOnInput() const {
+    return *config().general->nTriggersToShowCandWin == 0;
+}
+
+void AnthyState::updateAutoCandidates() {
+    if (!preedit_.isPreediting()) {
+        return;
+    }
+
+    if (showCandidateOnInput()) {
+        if (preedit_.isConverting()) {
+            if (!isSelectingCandidates() && !isRealtimeConversion() &&
+                preedit_.selectedCandidate() >= 0) {
+                resetCursor(preedit_.selectedCandidate());
+                setLookupTable();
+            }
+        } else {
+            preedit_.previewConvert(isSingleSegment());
+            auto candList = preedit_.candidates();
+            if (candList && !candList->empty()) {
+                ic_->inputPanel().setCandidateList(std::move(candList));
+            } else {
+                ic_->inputPanel().setCandidateList(nullptr);
+            }
+        }
+        return;
+    }
+
+    updatePrediction();
 }
 
 void AnthyState::updatePrediction() {
@@ -460,8 +497,9 @@ bool AnthyState::isSelectingCandidates() {
            !ic_->inputPanel().candidateList()->empty();
 }
 
-bool AnthyState::canSelectCandidateByDirectKey() {
-    if (!isSelectingCandidates()) {
+bool AnthyState::canSelectCandidateByDirectKey(const fcitx::KeyEvent &key) {
+    if (key.isVirtual() || util::key_is_keypad(key.rawKey()) ||
+        !isSelectingCandidates()) {
         return false;
     }
     return !(preedit_.isPredicting() && !preedit_.isConverting() &&
@@ -1050,7 +1088,7 @@ bool AnthyState::action_select_last_candidate() {
 }
 
 bool AnthyState::action_candidates_page_up() {
-    if (!preedit_.isConverting()) {
+    if (!preedit_.isConverting() && !preedit_.isPreviewing()) {
         return false;
     }
     if (!isSelectingCandidates()) {
@@ -1060,13 +1098,16 @@ bool AnthyState::action_candidates_page_up() {
     if (auto *pageable = ic_->inputPanel().candidateList()->toPageable();
         pageable && pageable->hasPrev()) {
         pageable->prev();
+        if (preedit_.isPreviewing()) {
+            ic_->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
+        }
     }
 
     return true;
 }
 
 bool AnthyState::action_candidates_page_down() {
-    if (!preedit_.isConverting()) {
+    if (!preedit_.isConverting() && !preedit_.isPreviewing()) {
         return false;
     }
     if (!isSelectingCandidates()) {
@@ -1076,12 +1117,21 @@ bool AnthyState::action_candidates_page_down() {
     if (auto *pageable = ic_->inputPanel().candidateList()->toPageable();
         pageable && pageable->hasNext()) {
         pageable->next();
+        if (preedit_.isPreviewing()) {
+            ic_->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
+        }
     }
 
     return true;
 }
 
 bool AnthyState::actionSelectCandidate(unsigned int i) {
+    if (preedit_.isPreviewing() && !preedit_.isConverting()) {
+        preedit_.finish();
+        preedit_.convert(FCITX_ANTHY_CANDIDATE_DEFAULT, isSingleSegment());
+        selectCandidate(i);
+        return true;
+    }
     if (preedit_.isPredicting() && !preedit_.isConverting()) {
         ic_->inputPanel().setCandidateList(preedit_.candidates());
         selectCandidate(i);
@@ -1093,6 +1143,34 @@ bool AnthyState::actionSelectCandidate(unsigned int i) {
     }
 
     return false;
+}
+
+bool AnthyState::actionCommitPreviewFullSentence() {
+    if (!preedit_.isPreviewing() || preedit_.isConverting()) {
+        return false;
+    }
+
+    preedit_.finish();
+    preedit_.convert(FCITX_ANTHY_CANDIDATE_DEFAULT, isSingleSegment());
+    return action_commit(*config().general->learnOnManualCommit);
+}
+
+bool AnthyState::actionCommitPreviewPrediction(int idx) {
+    if (!preedit_.isPreviewing() || preedit_.isConverting()) {
+        return false;
+    }
+
+    std::string str = preedit_.predictionString(idx);
+    if (str.empty()) {
+        return false;
+    }
+
+    commitString(str);
+    if (*config().general->learnOnManualCommit) {
+        preedit_.commitPrediction(idx);
+    }
+    reset();
+    return true;
 }
 
 template <typename T>

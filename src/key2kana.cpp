@@ -276,7 +276,7 @@ bool Key2KanaConvertor::isPending() const { return !pending_.empty(); }
 
 std::string Key2KanaConvertor::pending() const { return pending_; }
 
-std::string Key2KanaConvertor::flushPending() {
+std::string Key2KanaConvertor::peekPending() const {
     std::string result;
     if (!exactMatch_.isEmpty()) {
         if (!exactMatch_.result(0).empty() && exactMatch_.result(1).empty()) {
@@ -287,6 +287,11 @@ std::string Key2KanaConvertor::flushPending() {
             result += pending_;
         }
     }
+    return result;
+}
+
+std::string Key2KanaConvertor::flushPending() {
+    std::string result = peekPending();
     clear();
     return result;
 }

@@ -126,7 +126,7 @@ void Key2KanaRule::clear() {
     result_.clear();
 }
 
-bool Key2KanaRule::isEmpty() {
+bool Key2KanaRule::isEmpty() const {
     if (!sequence_.empty()) {
         return false;
     }

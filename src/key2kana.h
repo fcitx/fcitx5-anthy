@@ -34,6 +34,7 @@ public:
     bool isPending() const override;
     std::string pending() const override;
     std::string flushPending() override;
+    std::string peekPending() const override;
     void resetPending(const std::string &result,
                       const std::string &raw) override;
     void setPseudoAsciiMode(int mode) { pseudoAsciiMode_ = mode; }

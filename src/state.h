@@ -135,6 +135,8 @@ public:
     bool supportClientPreedit();
 
     bool actionSelectCandidate(unsigned int i);
+    bool actionCommitPreviewFullSentence();
+    bool actionCommitPreviewPrediction(int idx);
     void resetCursor(int cursor);
     void unsetLookupTable();
     void autoCommit(fcitx::InputContextEvent &event);
@@ -151,9 +153,11 @@ private:
     void setPreedition();
     void setAuxString();
     std::shared_ptr<fcitx::CandidateList> setLookupTable();
+    void updateAutoCandidates();
     void updatePrediction();
+    bool showCandidateOnInput() const;
     bool isSelectingCandidates();
-    bool canSelectCandidateByDirectKey();
+    bool canSelectCandidateByDirectKey(const fcitx::KeyEvent &key);
     bool convertKana(CandidateType type);
 
     bool action_commit(bool learn, bool do_real_commit = true);

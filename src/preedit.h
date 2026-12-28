@@ -38,6 +38,7 @@ public:
     bool isPreediting();
     bool isConverting();
     bool isPredicting();
+    bool isPreviewing();
     bool isReconverting();
 
     // for handling the preedit string
@@ -53,11 +54,14 @@ public:
     void convert(CandidateType type = FCITX_ANTHY_CANDIDATE_DEFAULT,
                  bool single_segment = false);
     void convert(const std::string &source, bool single_segment = false);
+    void previewConvert(bool single_segment = false);
     void revert();
     void commit(int segment_id = -1, bool learn = true);
 
     // for prediction
     void predict();
+    std::string predictionString(int candidate_id);
+    void commitPrediction(int candidate_id);
 
     // segments of the converted sentence
     int nrSegments();

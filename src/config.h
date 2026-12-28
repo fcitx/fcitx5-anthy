@@ -176,7 +176,8 @@ FCITX_CONFIGURATION(
                         fcitx::CandidateLayoutHint::Vertical};
     fcitx::Option<int, fcitx::IntConstrain> nTriggersToShowCandWin{
         this, "NTriggersToShowCandWin",
-        _("Number of convert key presses to Show Candidate"), 2,
+        _("Number of convert key presses to Show Candidate"),
+        (fcitx::isAndroid() || fcitx::isIOS()) ? 0 : 2,
         fcitx::IntConstrain(0, 7)};
     fcitx::Option<bool> predictOnInput{this, "PredictOnInput",
                                        _("Predict on input"), false};

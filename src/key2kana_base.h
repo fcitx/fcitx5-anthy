@@ -33,6 +33,7 @@ public:
     virtual bool isPending() const = 0;
     virtual std::string pending() const = 0;
     virtual std::string flushPending() = 0;
+    virtual std::string peekPending() const { return {}; }
     virtual void resetPending(const std::string &result,
                               const std::string &raw) = 0;
 

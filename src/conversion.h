@@ -59,6 +59,7 @@ public:
     void convert(CandidateType type = FCITX_ANTHY_CANDIDATE_DEFAULT,
                  bool single_segment = false);
     void convert(const std::string &source, bool single_segment = false);
+    void previewConvert(bool single_segment = false);
     void predict();
     void clear(int segment_id = -1);
     void commit(int segment_id = -1, bool learn = true);
@@ -66,6 +67,7 @@ public:
     // getting status
     bool isConverting() const;
     bool isPredicting() const;
+    bool isPreviewing() const;
 
     std::string get() const;
     unsigned int length() const;
@@ -87,11 +89,12 @@ public:
     std::unique_ptr<fcitx::CommonCandidateList> candidates(int segment_id = -1);
     int selectedCandidate(int segment_id = -1);
     void selectCandidate(int candidate_id, int segment_id = -1);
+    std::string predictionString(int candidate_id);
+    void commitPrediction(int candidate_id);
 
 private:
     std::string readingSubstr(int segment_id, int candidate_id, int seg_start,
                               int seg_len);
-    std::string predictionString(int candidate_id);
     void joingAllSegments();
 
     AnthyState &state_;
@@ -105,6 +108,7 @@ private:
     int startId_;    // number of commited segments
     int curSegment_; // relative position from m_start_id
     bool predicting_;
+    bool previewing_;
 };
 
 #endif // _FCITX5_ANTHY_CONVERSION_H_
